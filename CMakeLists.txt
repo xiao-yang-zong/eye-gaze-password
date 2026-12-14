@@ -12,7 +12,12 @@ project(EyeGazePassword CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc objdetect highgui videoio)
+find_package(OpenCV REQUIRED)
+message(STATUS "OpenCV version: ${OpenCV_VERSION}")
+# OpenCV 5 中 CascadeClassifier 在扩展模块 xobjdetect 里，确认它存在
+if(OpenCV_VERSION VERSION_GREATER_EQUAL 5 AND NOT "opencv_xobjdetect" IN_LIST OpenCV_LIBS)
+    message(FATAL_ERROR "OpenCV ${OpenCV_VERSION} 缺少 xobjdetect 模块（需带 contrib 的版本，Homebrew 的 opencv 已包含）")
+endif()
 
 add_executable(EyeGazePassword
     src/main.cpp

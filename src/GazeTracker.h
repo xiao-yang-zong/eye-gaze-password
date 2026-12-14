@@ -1,5 +1,10 @@
 #pragma once
 #include <opencv2/opencv.hpp>
+// OpenCV 5 把 Haar 级联分类器 cv::CascadeClassifier 移到了扩展模块 xobjdetect，
+// 需要单独引入；OpenCV 4（Windows 端）仍在 opencv.hpp 里，不受影响。
+#if CV_VERSION_MAJOR >= 5
+#include <opencv2/xobjdetect.hpp>
+#endif
 
 // 单只眼睛的检测结果（相对人脸框的坐标）
 struct EyeInfo {
