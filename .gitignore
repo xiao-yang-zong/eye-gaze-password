@@ -20,3 +20,10 @@ Release/
 # keep data but ignore big local files
 data/*.avi
 !data/test.avi
+
+# CMake
+build/
+cmake-build-*/
+
+# macOS
+.DS_Store

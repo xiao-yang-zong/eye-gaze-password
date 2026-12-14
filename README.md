@@ -1,4 +1,17 @@
-# EyeGazePassword — 眼神密码（C++ 课设 Demo）
+# 眼控密码（课程设计 · 双人协作版）
+
+本仓库基于课程参考 demo [zhiyongpang88888/EyeGazePassword](https://github.com/zhiyongpang88888/EyeGazePassword) 改进而来，用 AI 辅助完成。
+
+- 协作方式（Mac 写代码 / Windows 测试 / GitHub Issue 反馈）：见 [docs/协作流程.md](docs/协作流程.md)
+- AI 协作全过程记录（报告素材）：见 [docs/AI过程记录/](docs/AI过程记录/)
+- 新增跨平台构建：`CMakeLists.txt`（macOS / Windows 通用），原 VS 工程保留可用
+- 每次推送由 GitHub Actions 在 Windows、macOS 上自动试编译
+
+下面是原 demo 的说明。
+
+---
+
+## 原 demo：EyeGazePassword — 眼神密码（C++ 课设 Demo）
 
 基于 OpenCV 的最小可运行框架：**摄像头采集 → 人脸检测 → 人眼检测 → 九宫格视线追踪 → 眼神输入密码**。
 故意做得很"糙"，留出大量改进空间，供同学在此基础上扩展（含手机 App 方向）。
