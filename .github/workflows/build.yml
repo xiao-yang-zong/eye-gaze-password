@@ -1,4 +1,5 @@
-# 每次推送自动在 Windows（以及 macOS）上试编译。
+# 每次推送自动在 Windows 上试编译。
+# macOS 由 Mac 端本机编译把关（GitHub 的 macOS 机器常排队超时被取消，2026-12-17 移除）。
 # 目的：同学拉代码前就知道能不能编过，省掉一轮来回。
 name: build
 
@@ -19,13 +20,3 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install OpenCV
-        run: brew install opencv
-      - name: Configure
-        run: cmake -S . -B build
-      - name: Build
-        run: cmake --build build

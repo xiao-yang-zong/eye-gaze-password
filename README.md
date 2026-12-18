@@ -5,7 +5,7 @@
 - 协作方式（Mac 写代码 / Windows 测试 / GitHub Issue 反馈）：见 [docs/协作流程.md](docs/协作流程.md)
 - AI 协作全过程记录（报告素材）：见 [docs/AI过程记录/](docs/AI过程记录/)
 - 新增跨平台构建：`CMakeLists.txt`（macOS / Windows 通用），原 VS 工程保留可用
-- 每次推送由 GitHub Actions 在 Windows、macOS 上自动试编译
+- 每次推送由 GitHub Actions 在 Windows 上自动试编译（macOS 由 Mac 端本机编译把关）
 
 下面是原 demo 的说明。
 
