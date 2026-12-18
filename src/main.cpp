@@ -1,7 +1,7 @@
 // EyeGazePassword - 课设 demo 主程序
 // 功能：摄像头采集 / 人脸检测 / 人眼检测 / 九宫格视线追踪 / 密码输入
-// 按键：ESC或Q退出，R重新输入密码，M切换模式(视线演示/密码输入)
-// 菜单：文件-退出；模式-切换/重置；帮助-关于
+// 按键：ESC或Q退出，R重新输入密码，M切换模式(视线演示/密码输入)，P修改密码(密码模式下)
+// 菜单：文件-退出；模式-切换/重输/修改密码；帮助-关于
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <string>
@@ -19,7 +19,7 @@
 // OpenCV 自带窗口过程不认识菜单命令，所以子类化它：收到 WM_COMMAND 时
 // 记下命令码，主循环每帧读取执行（同一 UI 线程，安全）。
 static bool g_menuQuit = false;
-static int  g_menuCmd = 0;   // 1=重置密码  2=切换模式
+static int  g_menuCmd = 0;   // 1=重置密码  2=切换模式  4=修改密码
 static WNDPROC g_origWndProc = nullptr;
 
 enum MenuId {
@@ -27,6 +27,7 @@ enum MenuId {
     IDM_RESET  = 1002,
     IDM_MODE   = 1003,
     IDM_ABOUT  = 1004,
+    IDM_CHPW   = 1006,
 };
 
 static LRESULT CALLBACK MenuWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -36,11 +37,13 @@ static LRESULT CALLBACK MenuWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         case IDM_EXIT:  g_menuQuit = true; break;
         case IDM_RESET: g_menuCmd  = 1;    break;
         case IDM_MODE:  g_menuCmd  = 2;    break;
+        case IDM_CHPW:  g_menuCmd  = 4;    break;
         case IDM_ABOUT:
             MessageBoxW(hWnd,
-                L"EyeGazePassword 课设 Demo\n\n"
-                L"注视九宫格数字约 1 秒即选中，\n"
-                L"演示密码 1234（M 键或菜单切换密码模式）。",
+                L"EyeGazePassword 课设\n\n"
+                L"注视九宫格数字约 1 秒即选中。\n"
+                L"初始密码 1234，密码模式下按 P 修改；\n"
+                L"连续输错 3 次锁定 30 秒。",
                 L"关于", MB_OK | MB_ICONINFORMATION);
             break;
         }
@@ -61,7 +64,8 @@ static void installMenu(const std::string& title)
 
     AppendMenuW(hFile, MF_STRING, IDM_EXIT,  L"退出(&X)\tAlt+F4");
     AppendMenuW(hMode, MF_STRING, IDM_MODE,  L"切换 视线/密码 模式(&M)");
-    AppendMenuW(hMode, MF_STRING, IDM_RESET, L"重置密码(&R)");
+    AppendMenuW(hMode, MF_STRING, IDM_RESET, L"重新输入密码(&R)");
+    AppendMenuW(hMode, MF_STRING, IDM_CHPW,  L"修改密码(&P)");
     AppendMenuW(hHelp, MF_STRING, IDM_ABOUT, L"关于(&A)...");
 
     AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hFile, L"文件(&F)");
@@ -263,6 +267,11 @@ int main(int argc, char** argv)
 
     GridUI grid;
     PasswordGate gate;
+    // 密码文件放在运行目录：只存加盐哈希、失败次数和锁定时间
+    if (!gate.load("password.dat"))
+        std::cerr << "[WARN] cannot write password.dat, PIN changes will not be saved\n";
+    if (gate.isDefaultPassword())
+        std::cout << "[INFO] using default PIN 1234 - press M then P to change it\n";
     bool passwordMode = false;
     int smoothR = -1, smoothC = -1; // 平滑后的注视格
 
@@ -304,22 +313,31 @@ int main(int argc, char** argv)
         int picked = drawGrid(canvas, grid, curR, curC, stable);
 
         // ---------- 任务5：密码输入 ----------
-        // 宫格数字 1~9 对应密码按键；演示密码为 1234
+        // 宫格数字 1~9 对应密码按键；控制台只打印位数，不打印明文密码
         if (picked > 0) {
             if (passwordMode) {
                 gate.inputDigit((char)('0' + picked));
-                std::cout << "[KEY] " << picked << "  password=" << gate.entered() << "\n";
+                std::cout << "[KEY] digit " << gate.entered().size() << "/" << PasswordGate::kLen
+                          << "  -> " << gate.message() << "\n";
             } else {
                 std::cout << "[GAZE] looking at " << picked << "\n";
             }
         }
 
         // 底部状态栏
-        std::string status = passwordMode ? "Mode: PASSWORD (demo pw = 1234)" : "Mode: GAZE DEMO";
-        if (gate.state() == 1) status += "  >> ACCESS GRANTED";
-        if (gate.state() == 2) status += "  >> WRONG PASSWORD";
+        std::string status = passwordMode ? "PASSWORD | " + gate.message() : "Mode: GAZE DEMO (M=password)";
+        cv::Scalar statusColor(255, 255, 255);
+        if (passwordMode) {
+            switch (gate.state()) {
+            case PasswordGate::State::Granted:
+            case PasswordGate::State::Changed: statusColor = cv::Scalar(0, 255, 0); break;
+            case PasswordGate::State::Wrong:   statusColor = cv::Scalar(0, 165, 255); break;
+            case PasswordGate::State::Locked:  statusColor = cv::Scalar(0, 0, 255); break;
+            default: break;
+            }
+        }
         cv::putText(canvas, status, cv::Point(10, frame.rows - 40),
-                    cv::FONT_HERSHEY_SIMPLEX, 0.7, cv::Scalar(255, 255, 255), 2);
+                    cv::FONT_HERSHEY_SIMPLEX, 0.6, statusColor, 2);
 
         // 已输入的密码用 * 显示
         std::string mask(gate.entered().size(), '*');
@@ -335,6 +353,7 @@ int main(int argc, char** argv)
         if (g_menuQuit) break;
         if (g_menuCmd == 1) { gate.clear(); g_menuCmd = 0; }
         if (g_menuCmd == 2) { passwordMode = !passwordMode; gate.clear(); g_menuCmd = 0; }
+        if (g_menuCmd == 4) { passwordMode = true; gate.beginChange(); g_menuCmd = 0; }
 #endif
 
         if (key == 27 || key == 'q' || key == 'Q') break;      // ESC/Q 退出
@@ -343,11 +362,13 @@ int main(int argc, char** argv)
             passwordMode = !passwordMode;
             gate.clear();
         }
+        if (passwordMode && (key == 'p' || key == 'P'))         // 修改密码
+            gate.beginChange();
         // 键盘数字路：与眼控同一入口，方便对比测试（仅密码模式）
         if (passwordMode && key >= '1' && key <= '9') {
             gate.inputDigit((char)key);
-            std::cout << "[KEY-kbd] " << (char)key
-                      << "  password=" << gate.entered() << "\n";
+            std::cout << "[KEY-kbd] digit " << gate.entered().size() << "/" << PasswordGate::kLen
+                      << "  -> " << gate.message() << "\n";
         }
     }
     return 0;

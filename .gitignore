@@ -27,3 +27,7 @@ cmake-build-*/
 
 # macOS
 .DS_Store
+
+# 运行时生成的个人数据（密码哈希、视线标定），不入库
+password.dat
+calibration.txt
