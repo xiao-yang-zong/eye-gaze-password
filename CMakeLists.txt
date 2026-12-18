@@ -32,6 +32,7 @@ endforeach()
 add_library(egp_core STATIC
     src/Sha256.cpp
     src/PasswordGate.cpp
+    src/GazeCalibrator.cpp
 )
 target_include_directories(egp_core PUBLIC src)
 
@@ -61,6 +62,7 @@ enable_testing()
 add_executable(egp_tests
     tests/test_main.cpp
     tests/test_password.cpp
+    tests/test_calibrator.cpp
 )
 target_link_libraries(egp_tests PRIVATE egp_core)
 add_test(NAME unit_tests COMMAND egp_tests WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

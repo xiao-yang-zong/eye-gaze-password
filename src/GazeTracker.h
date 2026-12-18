@@ -18,8 +18,12 @@ struct TrackResult {
     bool faceFound = false;
     cv::Rect faceBox;
     std::vector<EyeInfo> eyes;
-    // 视线偏移，范围大约 [-1, 1]，(0,0) 表示看正前方
+    // 视线偏移，范围大约 [-1, 1]，(0,0) 表示看正前方（经过自动量程拉伸，未标定时用）
     cv::Point2f gaze = {0.f, 0.f};
+    // 【E1】原始视线：瞳孔相对眼框的偏移，只做平滑、不做量程拉伸，供九点标定使用
+    cv::Point2f rawGaze = {0.f, 0.f};
+    bool gazeFresh = false;  // 本帧真的检测到了瞳孔（标定采样只用这种帧）
+    bool gazeValid = false;  // 本帧或最近 15 帧内检测到过瞳孔（短暂丢检时沿用上次视线）
 };
 
 // 【任务2/3/4】人脸检测 + 人眼检测 + 粗略视线估计
@@ -38,7 +42,8 @@ private:
 
     // 稳定化状态：平滑 + 丢眼保持（防止十字乱跳，学生可换成卡尔曼滤波）
     cv::Point2f smoothGaze_{0.f, 0.f};   // 指数滑动平均后的视线
-    int framesLostEyes_ = 0;             // 连续没检到眼睛的帧数
+    cv::Point2f smoothRaw_{0.f, 0.f};    // 【E1】未拉伸的原始视线（同样平滑）
+    int framesLostEyes_ = 1000;          // 连续没检到眼睛的帧数（初始视为“很久没检到”）
 
     // 自动量程：瞳孔物理移动小，原始偏移通常到不了 ±0.35 的分界线，
     // 用历史极值把实际范围拉伸到 [-1,1]（简化版"标定"，9 点标定留给学生做）

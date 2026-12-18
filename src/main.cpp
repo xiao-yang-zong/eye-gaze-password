@@ -1,11 +1,14 @@
 // EyeGazePassword - 课设 demo 主程序
 // 功能：摄像头采集 / 人脸检测 / 人眼检测 / 九宫格视线追踪 / 密码输入
-// 按键：ESC或Q退出，R重新输入密码，M切换模式(视线演示/密码输入)，P修改密码(密码模式下)
-// 菜单：文件-退出；模式-切换/重输/修改密码；帮助-关于
+// 按键：ESC或Q退出，R重新输入密码，M切换模式(视线演示/密码输入)，P修改密码(密码模式下)，
+//       C开始九点标定（标定中再按C取消）
+// 菜单：文件-退出；模式-切换/重输/修改密码/九点标定；帮助-关于
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <string>
 #include <cmath>
+#include <chrono>
+#include "GazeCalibrator.h"
 #include "GazeTracker.h"
 #include "PasswordGate.h"
 
@@ -19,7 +22,7 @@
 // OpenCV 自带窗口过程不认识菜单命令，所以子类化它：收到 WM_COMMAND 时
 // 记下命令码，主循环每帧读取执行（同一 UI 线程，安全）。
 static bool g_menuQuit = false;
-static int  g_menuCmd = 0;   // 1=重置密码  2=切换模式  4=修改密码
+static int  g_menuCmd = 0;   // 1=重置密码  2=切换模式  3=九点标定  4=修改密码
 static WNDPROC g_origWndProc = nullptr;
 
 enum MenuId {
@@ -27,6 +30,7 @@ enum MenuId {
     IDM_RESET  = 1002,
     IDM_MODE   = 1003,
     IDM_ABOUT  = 1004,
+    IDM_CALIB  = 1005,
     IDM_CHPW   = 1006,
 };
 
@@ -37,11 +41,13 @@ static LRESULT CALLBACK MenuWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
         case IDM_EXIT:  g_menuQuit = true; break;
         case IDM_RESET: g_menuCmd  = 1;    break;
         case IDM_MODE:  g_menuCmd  = 2;    break;
+        case IDM_CALIB: g_menuCmd  = 3;    break;
         case IDM_CHPW:  g_menuCmd  = 4;    break;
         case IDM_ABOUT:
             MessageBoxW(hWnd,
                 L"EyeGazePassword 课设\n\n"
                 L"注视九宫格数字约 1 秒即选中。\n"
+                L"首次使用先按 C 做九点标定（依次注视 1~9）。\n"
                 L"初始密码 1234，密码模式下按 P 修改；\n"
                 L"连续输错 3 次锁定 30 秒。",
                 L"关于", MB_OK | MB_ICONINFORMATION);
@@ -66,6 +72,8 @@ static void installMenu(const std::string& title)
     AppendMenuW(hMode, MF_STRING, IDM_MODE,  L"切换 视线/密码 模式(&M)");
     AppendMenuW(hMode, MF_STRING, IDM_RESET, L"重新输入密码(&R)");
     AppendMenuW(hMode, MF_STRING, IDM_CHPW,  L"修改密码(&P)");
+    AppendMenuW(hMode, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hMode, MF_STRING, IDM_CALIB, L"九点标定(&C)");
     AppendMenuW(hHelp, MF_STRING, IDM_ABOUT, L"关于(&A)...");
 
     AppendMenuW(hBar, MF_POPUP, (UINT_PTR)hFile, L"文件(&F)");
@@ -111,8 +119,17 @@ static bool gazeToCell(const cv::Point2f& gaze, int& r, int& c,
     return true;
 }
 
+// 标定时的提示：calibCell 为当前要注视的格子（0~8，-1 表示不在标定），
+// calibProgress 为该点进度，calibSettling 表示还在“移动眼睛”阶段
+struct CalibHint {
+    int cell = -1;
+    float progress = 0.f;
+    bool settling = false;
+};
+
 // 画宫格（半透明覆盖在视频上）；返回本帧"选中"的数字（1~9），0 表示没有
-static int drawGrid(cv::Mat& canvas, GridUI& g, int curR, int curC, bool aiming)
+static int drawGrid(cv::Mat& canvas, GridUI& g, int curR, int curC, bool aiming,
+                    const CalibHint& calib = CalibHint())
 {
     static const char* labels[3][3] = { {"1","2","3"}, {"4","5","6"}, {"7","8","9"} };
     int picked = 0;
@@ -134,10 +151,23 @@ static int drawGrid(cv::Mat& canvas, GridUI& g, int curR, int curC, bool aiming)
             // 半透明底色：人脸和检测框仍透得出来
             cv::Rect cr = g.cells[r][c];
             cv::Mat roi = canvas(cr);
-            cv::Mat lay(roi.size(), CV_8UC3,
-                        hot ? cv::Scalar(0, 150, 0) : cv::Scalar(50, 50, 50));
-            cv::addWeighted(lay, hot ? 0.55 : 0.40, roi, hot ? 0.45 : 0.60, 0, roi);
-            cv::rectangle(canvas, cr, hot ? cv::Scalar(0, 220, 0) : cv::Scalar(90, 90, 90), 2);
+            bool target = calib.cell == r * 3 + c;   // 【E1】标定中要注视的格子
+            cv::Scalar fill = hot ? cv::Scalar(0, 150, 0)
+                            : target ? cv::Scalar(0, 120, 255) : cv::Scalar(50, 50, 50);
+            cv::addWeighted(cv::Mat(roi.size(), CV_8UC3, fill), (hot || target) ? 0.55 : 0.40,
+                            roi, (hot || target) ? 0.45 : 0.60, 0, roi);
+            cv::rectangle(canvas, cr, hot ? cv::Scalar(0, 220, 0)
+                                    : target ? cv::Scalar(0, 140, 255) : cv::Scalar(90, 90, 90), 2);
+            if (target) {
+                // 注视点 + 进度条：橙色=把眼睛移过来，青色=正在采样，别眨眼
+                cv::Point ctr(cr.x + cr.width / 2, cr.y + cr.height / 2);
+                cv::circle(canvas, ctr, 10, cv::Scalar(0, 0, 255), cv::FILLED);
+                cv::circle(canvas, ctr, 22, cv::Scalar(255, 255, 255), 2);
+                cv::rectangle(canvas,
+                    cv::Rect(cr.x + 2, cr.y + cr.height - 10, (int)((cr.width - 4) * calib.progress), 8),
+                    calib.settling ? cv::Scalar(0, 140, 255) : cv::Scalar(255, 255, 0), cv::FILLED);
+                continue;   // 标定时不画数字，避免眼睛去看数字边缘
+            }
 
             // 凝视进度条
             if (hot) {
@@ -273,7 +303,25 @@ int main(int argc, char** argv)
     if (gate.isDefaultPassword())
         std::cout << "[INFO] using default PIN 1234 - press M then P to change it\n";
     bool passwordMode = false;
-    int smoothR = -1, smoothC = -1; // 平滑后的注视格
+
+    // 【E1】九点标定：启动时读取上次的标定结果
+    const std::string calibPath = "calibration.txt";
+    GazeCalibrator calib;
+    if (calib.load(calibPath))
+        std::cout << "[INFO] calibration loaded from " << calibPath << "\n";
+    else
+        std::cout << "[INFO] no calibration yet - press C to calibrate (look at cells 1..9 in turn)\n";
+    std::string calibMsg;           // 标定结束后的提示，显示几秒
+    double calibMsgUntil = 0;
+    auto nowSec = [] {
+        using namespace std::chrono;
+        return duration_cast<duration<double>>(steady_clock::now().time_since_epoch()).count();
+    };
+    auto startCalib = [&](double t) {
+        calib.start(t);
+        gate.clear();
+        std::cout << "[CALIB] start: look at the RED DOT in each orange cell, keep your head still\n";
+    };
 
     cv::Mat frame;
     while (true) {
@@ -291,9 +339,44 @@ int main(int argc, char** argv)
         layoutGrid(grid, cv::Rect((canvas.cols - gs) / 2,
                                   (canvas.rows - barH - gs) / 2, gs, gs));
 
+        const double now = nowSec();
+        CalibHint hint;
+        if (calib.active()) {
+            // 【E1】标定进行中：采样原始视线，不选格、不输密码
+            int r = calib.feed({tr.rawGaze.x, tr.rawGaze.y}, tr.faceFound && tr.gazeFresh, now);
+            if (r == 1) {
+                calib.save(calibPath);
+                char buf[96];
+                snprintf(buf, sizeof(buf), "Calibration OK  self-test %.0f%%  separation %.1f",
+                         calib.selfTestAccuracy() * 100, calib.separation());
+                calibMsg = buf;
+                std::cout << "[CALIB] done: self-test accuracy " << calib.selfTestAccuracy() * 100
+                          << "%, separation " << calib.separation() << " (saved to " << calibPath << ")\n";
+            } else if (r == -1) {
+                calibMsg = "Calibration FAILED: " + calib.lastError() + " (press C to retry)";
+                std::cout << "[CALIB] failed: " << calib.lastError() << "\n";
+            }
+            if (r != 0) calibMsgUntil = now + 5;
+            hint.cell = calib.target();
+            hint.progress = calib.progress(now);
+            hint.settling = calib.settling(now);
+        }
+
         int curR = -1, curC = -1;
-        // 没脸/没眼睛时不选格，避免视线归零后自动"选 5"
-        bool aiming = tr.faceFound && gazeToCell(tr.gaze, curR, curC);
+        bool aiming = false;
+        if (!calib.active() && tr.faceFound && tr.gazeValid) {
+            int cell = -1;
+            if (calib.ready()) {
+                // 【E1】已标定：按“离哪个标定点最近”判断注视格
+                if (calib.mapToCell({tr.rawGaze.x, tr.rawGaze.y}, cell)) {
+                    curR = cell / 3; curC = cell % 3; aiming = true;
+                }
+            } else {
+                // 未标定：沿用原 demo 的自动量程 + 固定分界线
+                // 没脸/没眼睛时不选格，避免视线归零后自动"选 5"
+                aiming = gazeToCell(tr.gaze, curR, curC);
+            }
+        }
         // 简单防抖：连续 3 帧落在同一格才算数
         static int lastR = -1, lastC = -1, same = 0;
         if (aiming && curR == lastR && curC == lastC) same++;
@@ -303,14 +386,27 @@ int main(int argc, char** argv)
         // 视线调试：数值长期在 (-0.15,0.15) 说明停在待机区，要往格子方向看
         {
             char dbg[96];
-            snprintf(dbg, sizeof(dbg), "gaze=(%.2f,%.2f)  cell=(%d,%d)%s",
-                     tr.gaze.x, tr.gaze.y, curR, curC,
-                     stable ? "  aiming" : "");
+            snprintf(dbg, sizeof(dbg), "gaze=(%.2f,%.2f) raw=(%.2f,%.2f) cell=(%d,%d) %s%s",
+                     tr.gaze.x, tr.gaze.y, tr.rawGaze.x, tr.rawGaze.y, curR, curC,
+                     calib.ready() ? "[calibrated]" : "[no calib: press C]",
+                     stable ? " aiming" : "");
             cv::putText(canvas, dbg, cv::Point(10, 84),
                         cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(255, 255, 0), 1);
         }
 
-        int picked = drawGrid(canvas, grid, curR, curC, stable);
+        int picked = drawGrid(canvas, grid, curR, curC, stable, hint);
+
+        // 标定提示文字（画在宫格上方）
+        std::string calibLine;
+        if (calib.active())
+            calibLine = "CALIBRATING " + std::to_string(calib.target() + 1) + "/9: " +
+                        (hint.settling ? "move your eyes to the red dot" : "hold still, sampling...") +
+                        "  (C=cancel)";
+        else if (now < calibMsgUntil)
+            calibLine = calibMsg;
+        if (!calibLine.empty())
+            cv::putText(canvas, calibLine, cv::Point(10, 110), cv::FONT_HERSHEY_SIMPLEX, 0.6,
+                        cv::Scalar(0, 200, 255), 2);
 
         // ---------- 任务5：密码输入 ----------
         // 宫格数字 1~9 对应密码按键；控制台只打印位数，不打印明文密码
@@ -353,6 +449,7 @@ int main(int argc, char** argv)
         if (g_menuQuit) break;
         if (g_menuCmd == 1) { gate.clear(); g_menuCmd = 0; }
         if (g_menuCmd == 2) { passwordMode = !passwordMode; gate.clear(); g_menuCmd = 0; }
+        if (g_menuCmd == 3) { if (!calib.active()) startCalib(nowSec()); g_menuCmd = 0; }
         if (g_menuCmd == 4) { passwordMode = true; gate.beginChange(); g_menuCmd = 0; }
 #endif
 
@@ -364,8 +461,17 @@ int main(int argc, char** argv)
         }
         if (passwordMode && (key == 'p' || key == 'P'))         // 修改密码
             gate.beginChange();
+        if (key == 'c' || key == 'C') {                         // 【E1】九点标定 / 取消
+            if (calib.active()) {
+                calib.cancel();
+                calibMsg = "Calibration cancelled";
+                calibMsgUntil = nowSec() + 3;
+            } else {
+                startCalib(nowSec());
+            }
+        }
         // 键盘数字路：与眼控同一入口，方便对比测试（仅密码模式）
-        if (passwordMode && key >= '1' && key <= '9') {
+        if (passwordMode && !calib.active() && key >= '1' && key <= '9') {
             gate.inputDigit((char)key);
             std::cout << "[KEY-kbd] digit " << gate.entered().size() << "/" << PasswordGate::kLen
                       << "  -> " << gate.message() << "\n";

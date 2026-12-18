@@ -94,6 +94,8 @@ TrackResult GazeTracker::process(const cv::Mat& frame)
         cv::Point2f raw(gx / n, gy / n);
         raw.x = std::max(-1.f, std::min(1.f, raw.x));
         raw.y = std::max(-1.f, std::min(1.f, raw.y));
+        // 【E1】标定用原始视线：只平滑，不拉伸（拉伸会随历史极值漂移，标定后就对不上了）
+        smoothRaw_ = smoothRaw_ * 0.6f + raw * 0.4f;
 
         // 自动量程：跟踪各轴历史极值（每秒遗忘约 1.5%），把实际达到的
         // 范围拉伸到接近 [-1,1]，保证边缘格子够得着
@@ -112,5 +114,8 @@ TrackResult GazeTracker::process(const cv::Mat& frame)
             smoothGaze_ *= 0.85f;
     }
     res.gaze = smoothGaze_;
+    res.rawGaze = smoothRaw_;
+    res.gazeFresh = n > 0;
+    res.gazeValid = n > 0 || framesLostEyes_ <= 15;
     return res;
 }
