@@ -1,4 +1,4 @@
-# 眼控密码（课程设计 · 双人协作版）
+# 眼控密码
 
 本仓库基于课程参考 demo [zhiyongpang88888/EyeGazePassword](https://github.com/zhiyongpang88888/EyeGazePassword) 改进而来，用 AI 辅助完成。
 
